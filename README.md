@@ -42,6 +42,22 @@ stamp = psfs.get_psf(34.5, -5.2)  # the PSF at a position (degrees)
 kernels = psfs.matching_kernel_map(psfs.gaussian_psf_map(9.0), reg=1e-3)  # to a Gaussian, FWHM in mosaic pixels
 ```
 
+### From stamps you already have
+
+A map needs no exposure table: stars or model PSFs at positions are enough.
+
+```python
+sections = PSFRegionMap.from_stamps(ra, dec, stamps, regions=polygons)            # one PSF per region
+smooth = PSFRegionMap.from_stamps(ra, dec, stamps, degree=2)                      # one field, polynomial in x and y
+both = PSFRegionMap.from_stamps(ra, dec, stamps, regions=polygons, degree=1)      # jumps between regions, smooth inside
+
+psf_images = both.draw(ra_sources, dec_sources, dx, dy)   # one stamp per source, moved by dx, dy pixels
+cells = smooth.sectioned(small_polygons)                  # constant PSFs again, for matching_kernel_map and convolve_image
+```
+
+`draw` makes 28,000 to 48,000 stamps of 51 x 51 pixels per second on one core.
+A polynomial runs away outside the stamps that made it: do not use it beyond them.
+
 ## Where it comes from
 
 Cut from [mophongo](https://github.com/ivolabbe/mophongo) at commit `5cca27ecd07dcaee4ce169577567364c07434521`.
