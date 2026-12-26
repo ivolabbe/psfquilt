@@ -2460,9 +2460,9 @@ class DrizzlePSF:
             if value is None:
                 raise ValueError(
                     f"{self.driz_image}: no {card} card in the header and no value given, so the "
-                    "PSF cannot be drizzled the way the mosaic was. Set psf.pixfrac_lo and "
-                    "psf.driz_kernel_lo (or _hi for the detection mosaic) in the run config, or "
-                    "pixfrac= and kernel= of DrizzlePSF, or write the card into the mosaic. The "
+                    "PSF cannot be drizzled the way the mosaic was. Give pixfrac= and kernel= to "
+                    "DrizzlePSF (in a run config: psf.pixfrac_lo and psf.driz_kernel_lo, or _hi for "
+                    "the detection mosaic), or write the card into the mosaic. The "
                     "values are those of the drizzle step (STScI pipeline: PIXFRAC of the i2d file)."
                 )
             out.append(value)
@@ -2679,7 +2679,7 @@ class DrizzlePSF:
             if size_native is None:  # get from the first filter
                 first_key, first_value = next(iter(self.epsf_obj.epsf.items()))
                 # NOTE: the grid's recorded oversampling, 4 if unknown. DET-sampled grids are upsampled
-                # to OS4 in examples/make_stpsfs.ipynb to fit this assumption — see
+                # to OS4 in mophongo's examples/make_stpsfs.ipynb to fit this assumption — see
                 # the "Oversample DETECTOR-sampled PSFs to OS4" caveat there: that
                 # upsample is spline interpolation, not a true optical OS4, so
                 # drizzling via this path does not fully preserve sub-pixel phase.
@@ -3022,7 +3022,7 @@ class DrizzlePSF:
 
         These describe the cube **as returned**. A caller that modifies it
         afterwards — e.g. the Gaussian broadening in
-        ``Pipeline._drizzle_lo_blurred``, which pushes flux out of the stamp —
+        mophongo's ``Pipeline._drizzle_lo_blurred``, which pushes flux out of the stamp —
         must re-measure with :func:`stamp_encircled_energy` on the final cube.
         """
         kernel, pixfrac = self.drizzle_params(kernel, pixfrac)
@@ -3184,7 +3184,7 @@ class DrizzlePSF:
         # fall back to assuming OS4 against the input detector pscale of the
         # first flt if nothing else is known.
         p_native = self.wcs[self.flt_keys[0]].pscale
-        # the grid's recorded oversampling, 4 when unknown; see make_stpsfs.ipynb caveat
+        # the grid's recorded oversampling, 4 when unknown; see the caveat in mophongo's make_stpsfs.ipynb
         meta = getattr(self.epsf_obj, "epsf_meta", {}).get(key, {})
         oversample = int(meta.get("oversample", 4))
         p_os = p_native / oversample

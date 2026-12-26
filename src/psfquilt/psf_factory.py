@@ -124,7 +124,7 @@ def dates_from_csv(
         Path to a ``*_wcs.csv`` file with a ``mjd-avg`` column.
     mode
         One of (default ``'all'``, the same as :attr:`PSFFactory.date_mode`
-        and ``psf.date_mode``):
+        and mophongo's ``psf.date_mode``):
 
         * ``'modal'``  -- median of the frames in the densest ``span``-day window (1 date)
         * ``'median'`` / ``'mean'`` -- summary statistic (1 date)

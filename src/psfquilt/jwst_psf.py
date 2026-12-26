@@ -466,9 +466,9 @@ def fov_agnostic_pattern(pattern: str) -> str:
     exists to remove, so a config that cares about a specific FOV should name
     it. One that doesn't isn't required to: for reading, this pattern matches
     whatever is already on disk; for building a missing epoch,
-    :meth:`Pipeline._existing_grid_fov` picks the largest FOV already present
+    mophongo's ``Pipeline._existing_grid_fov`` picks the largest FOV already present
     for the pattern instead of falling back to the backend default, and
-    :meth:`Pipeline._check_psf_size_fits_grids` warns if that is still smaller
+    mophongo's ``Pipeline._check_psf_size_fits_grids`` warns if that is still smaller
     than ``psf_size``.
     """
     text = str(pattern)

@@ -1,7 +1,7 @@
 """Absolute scale of PSF stamps from the JWST encircled-energy reference.
 
 The sum of a PSF stamp is used as the fraction of a point source's light that
-the stamp holds (``ee_psf_lo``, ``ee_psf_hi``), which converts fitted
+the stamp holds (mophongo's ``ee_psf_lo``), which converts fitted
 amplitudes and aperture fluxes into totals. That is right only if the stamps
 are on an absolute scale, and stpsf does not guarantee one. For MIRI below
 13 micron stpsf builds the detector-scattering kernel (the cruciform) on the
@@ -106,7 +106,8 @@ def reference_curve(instrument: str, band: str) -> tuple[np.ndarray, np.ndarray,
     if not len(rows):
         raise KeyError(
             f"no encircled-energy reference for {instrument} {band} in {REFERENCE}; "
-            "rebuild it from a CRDS file that has the band, or set psf.ee_anchor to 'none'"
+            "rebuild it from a CRDS file that has the band, or do not anchor this band "
+            "(psf.ee_anchor = 'none' in the run config)"
         )
     order = np.argsort(np.asarray(rows["radius"], dtype=float))
     source = table.meta["sources"][instrument.upper()]["crds_file"]
@@ -242,7 +243,7 @@ def build_reference(miri_apcorr: Path, nircam_apcorr: Path, out: Path | None = N
                                "(EEFRACTION of the CRDS table; the total is the light out to infinity)")
     table.meta = {
         "content": "Encircled energy of a point source against aperture radius, JWST imaging, per band.",
-        "use": ("mophongo ties its PSF stamps to these curves (mophongo.ee_anchor, psf.ee_anchor = 'crds'). "
+        "use": ("psfquilt.ee_anchor ties PSF stamps to these curves. "
                 "The JWST flux calibration is defined with them: a calibrated point-source flux is the "
                 "aperture flux times the aperture correction of the same file."),
         "sources": {"MIRI": _source_meta(Path(miri_apcorr)), "NIRCAM": _source_meta(Path(nircam_apcorr))},
@@ -251,7 +252,7 @@ def build_reference(miri_apcorr: Path, nircam_apcorr: Path, out: Path | None = N
         "pixel_scale_arcsec": dict(PIXEL),
         "literature": ("MIRI: Gordon et al. 2025, AJ 169, 6 (arXiv:2409.10443), section 2.1: the calibration "
                        "factor is defined with these aperture corrections. NIRCam: see 'history' of the source."),
-        "made_by": "mophongo.ee_anchor.build_reference",
+        "made_by": "psfquilt.ee_anchor.build_reference",
         "made_on": date.today().isoformat(),
     }
     if out is None:

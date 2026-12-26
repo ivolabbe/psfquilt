@@ -10,15 +10,11 @@ it can be undone, it is recorded, and the totals of a finished fit follow it.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 import pytest
-from astropy.io import fits
 
 from psfquilt import ee_anchor
 
-PSF_DIR = Path(__file__).resolve().parents[1] / "data" / "PSF"
 PSCALE = 0.08
 PATTERN = r"STDPSF_MIRI_F770W_MJD\d+_GRID9_OS4"
 def _stamp(fwhm: float = 0.30, size: int = 50, halo: float = 0.15) -> np.ndarray:
@@ -104,22 +100,3 @@ def test_one_factor_for_the_band_keeps_the_differences_between_stamps():
     assert anchor.n_stamps == 3
     np.testing.assert_allclose(anchor.ee_stamp, np.median(per_stamp))
     np.testing.assert_allclose(anchor.scale * np.median(per_stamp), 0.8)
-
-
-def test_field_of_view_of_the_stpsf_grid_no_longer_matters():
-    """The case that led here: F770W grids of 8 and 30 arcsec differ by 4% in the 4 arcsec box."""
-    files = [PSF_DIR / f"STDPSF_MIRI_F770W_FOV{fov}_GRID{grid}_OS4.fits" for fov, grid in ((8, 1), (30, 3))]
-    if not all(f.exists() for f in files):
-        pytest.skip("the two F770W grids are not on this machine")
-    raw, anchored = [], []
-    for path in files:
-        header = fits.getheader(path)
-        plane = fits.getdata(path).astype(float)[0] / header["OVERSAMP"] ** 2
-        pixel = header["FOV"] / plane.shape[0]
-        half = int(round(2.0 / pixel))
-        mid = plane.shape[0] // 2
-        stamp = plane[mid - half:mid + half, mid - half:mid + half]
-        raw.append(stamp.sum())
-        anchored.append(ee_anchor.measure_anchor(stamp, pixel, "MIRI", "F770W").scale * stamp.sum())
-    assert raw[0] / raw[1] > 1.03
-    np.testing.assert_allclose(anchored[0], anchored[1], rtol=3e-3)

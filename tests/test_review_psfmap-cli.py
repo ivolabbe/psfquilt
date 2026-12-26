@@ -1,9 +1,7 @@
-"""Regression tests for the psfmap-cli group of the 2026-12-06 pre-release review.
+"""Regression tests of `psf_map.py` from mophongo's review of 2026-12-06.
 
-Covers `psf_map.py`, `cli.py` and `value_added.py`: a clear error for maps
-that do not overlap, the encircled-energy cache, the stamp sidecar file name,
-off-map positions in `mophongo psf` and in the value-added weights, and the
-config template header. Each test names its review finding in the docstring.
+A clear error for maps that do not overlap, the encircled-energy cache, the stamp
+sidecar file name. Each test names its review finding in the docstring.
 """
 
 from __future__ import annotations
