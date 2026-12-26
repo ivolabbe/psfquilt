@@ -41,6 +41,27 @@ def _polygonal(geom: shapely.Geometry) -> shapely.Geometry:
         return shapely.union_all([g for g in geom.geoms if g.geom_type in ("Polygon", "MultiPolygon")])
     return geom
 
+
+def _terms(ra: np.ndarray, dec: np.ndarray, center: np.ndarray, nterm: int) -> np.ndarray:
+    """x, y (and x^2, xy, y^2) of positions about ``center``, in arcmin: ``(n, nterm)``."""
+    x = (np.asarray(ra) - center[0]) * np.cos(np.radians(center[1])) * 60
+    y = (np.asarray(dec) - center[1]) * 60
+    return np.stack([x, y, x * x, x * y, y * y], axis=1)[:, :nterm]
+
+
+def _spline_shift(coef: np.ndarray, d: np.ndarray, axis: int) -> np.ndarray:
+    """Evaluate cubic B-spline coefficients moved by ``d`` in [-1, 1] along ``axis``; two pixels are lost at each end."""
+    n = coef.shape[axis] - 4
+    cut = lambda o: coef[(slice(None),) * axis + (slice(2 + o, 2 + o + n),)]
+    out = np.zeros_like(cut(0))
+    for o in range(-2, 3):
+        u = np.abs(o + d)
+        b = np.where(u < 1, 2 / 3 - u ** 2 + u ** 3 / 2, np.where(u < 2, (2 - u) ** 3 / 6, 0)).astype(np.float32)
+        if b.any():
+            out += b[:, None, None] * cut(o)
+    return out
+
+
 # ────────────────────────────────────────────────────────────────────
 #  Main public dataclass
 # ────────────────────────────────────────────────────────────────────
@@ -71,6 +92,12 @@ class PSFRegionMap:
     # It round-trips through :meth:`to_file` / :meth:`from_geojson`, so a map
     # reloaded from a run directory still knows the grid it was drizzled onto.
     pscale: float = 1.0
+    # smooth change inside a region (:meth:`from_stamps`): ``slopes`` (n, nterm, ny, nx) are
+    # the coefficients of x, y (nterm 2) and x^2, xy, y^2 (nterm 5), with x, y the offset in
+    # arcmin to the region's row of ``centers`` (ra, dec); ``psfs`` is then the PSF at the
+    # center. None: one constant stamp per region.
+    slopes: np.ndarray | None = field(default=None, repr=False)
+    centers: np.ndarray | None = field(default=None, repr=False)
 
     # encircled-energy cache, filled by refresh_ee().  Declared without
     # annotations so the dataclass does not treat them as fields, and set here
@@ -140,6 +167,8 @@ class PSFRegionMap:
         # memory bit-comparable with the same map round-tripped through disk.
         if self.psfs is not None and np.asarray(self.psfs).dtype != np.float32:
             self.psfs = np.asarray(self.psfs, dtype=np.float32)
+        if self.slopes is not None:
+            self.slopes = np.asarray(self.slopes, dtype=np.float32)
         self._rebuild_spatial_index()
         self._ee_src: bool | None = None
         self.refresh_ee()
@@ -183,6 +212,96 @@ class PSFRegionMap:
     # =================================================================
     # public factory
     # =================================================================
+    @classmethod
+    def from_stamps(
+        cls,
+        ra: np.ndarray,
+        dec: np.ndarray,
+        stamps: np.ndarray,
+        regions=None,
+        degree: int = 0,
+        weights: np.ndarray | None = None,
+        **kwargs,
+    ) -> "PSFRegionMap":
+        """Make a map from PSF stamps at positions: stars, or model PSFs.
+
+        Three forms, one object:
+
+        * sections: ``regions`` and ``degree=0``, one mean stamp per region, with a jump
+          at the edges;
+        * smooth field: no ``regions``, ``degree`` 1 or 2, one region around all positions
+          in which every pixel of the stamp is a polynomial of the position;
+        * both: ``regions`` and ``degree`` 1 or 2, jumps where the exposure set changes
+          and a smooth change in between.
+
+        Parameters
+        ----------
+        ra, dec
+            Positions of the stamps in degrees.
+        stamps
+            ``(n, ny, nx)``, centered in the same way and on one flux scale. They are not
+            normalized here.
+        regions
+            Polygons on the sky in degrees (list, GeoSeries or GeoDataFrame, whose columns
+            are kept). A stamp counts for the region that contains it; one outside all
+            regions is left out. A region without a stamp takes over the one nearest to it.
+        degree
+            0, 1 or 2. A region with too few stamps gets the highest degree that leaves at
+            least as many stamps over as it has coefficients.
+        weights
+            One weight per stamp, e.g. its squared S/N. Default: equal.
+        kwargs
+            Passed to the constructor (``pscale``, ``name``).
+        """
+        ra, dec = np.asarray(ra, dtype=float), np.asarray(dec, dtype=float)
+        stamps = np.asarray(stamps, dtype=float)
+        if stamps.ndim != 3 or not len(ra) == len(dec) == len(stamps) or not len(ra):
+            raise ValueError(f"from_stamps: {len(ra)} ra, {len(dec)} dec and stamps of shape {stamps.shape}")
+        if degree not in (0, 1, 2):
+            raise ValueError(f"from_stamps: degree must be 0, 1 or 2, got {degree!r}")
+        w = np.ones(len(ra)) if weights is None else np.asarray(weights, dtype=float)
+        ok = np.isfinite(stamps).all(axis=(1, 2)) & np.isfinite(ra + dec + w) & (w > 0)
+        points = shapely.points(ra, dec)
+        if regions is None:
+            hull = shapely.multipoints(points[ok]).convex_hull.buffer(1 / 60)
+            regions = gpd.GeoDataFrame(geometry=[hull], crs="EPSG:4326")
+        elif not isinstance(regions, gpd.GeoDataFrame):
+            regions = gpd.GeoDataFrame(geometry=list(regions), crs="EPSG:4326")
+        regions = regions.reset_index(drop=True).assign(psf_key=np.arange(len(regions)))
+        inside = STRtree(list(regions.geometry)).query(points, predicate="intersects")
+        owner = np.full(len(ra), -1)
+        owner[inside[0][::-1]] = inside[1][::-1]  # on a shared edge: the first region
+        owner[~ok] = -1
+        if (owner < 0).any():
+            logger.info("from_stamps: %d of %d stamps left out (outside all regions, not finite or no weight)", (owner < 0).sum(), len(ra))
+        if (owner < 0).all():
+            raise ValueError("from_stamps: no usable stamp lies in a region")
+
+        middle = [g.representative_point() for g in regions.geometry]
+        centers = np.array([(p.x, p.y) for p in middle])
+        nterm = {0: 0, 1: 2, 2: 5}[degree]
+        psfs = np.zeros((len(regions), *stamps.shape[1:]))
+        slopes = np.zeros((len(regions), nterm, *stamps.shape[1:]))
+        count = np.bincount(owner[owner >= 0], minlength=len(regions))
+        used = np.zeros(len(regions), dtype=int)
+        for k in np.flatnonzero(count):
+            i = np.flatnonzero(owner == k)
+            n = next(t for t in (5, 2, 0) if t <= nterm and (t == 0 or len(i) >= 2 * (t + 1)))
+            a = np.column_stack([np.ones(len(i)), _terms(ra[i], dec[i], centers[k], n)]) * np.sqrt(w[i, None])
+            c = np.linalg.lstsq(a, stamps[i].reshape(len(i), -1) * np.sqrt(w[i, None]), rcond=None)[0].reshape(-1, *stamps.shape[1:])
+            psfs[k], slopes[k, :n], used[k] = c[0], c[1:], n
+        empty = np.flatnonzero(count == 0)
+        if len(empty):
+            full = np.flatnonzero(count)
+            tree = STRtree([middle[k] for k in full])
+            near = full[[tree.nearest(middle[k]) for k in empty]]
+            logger.warning("from_stamps: %d of %d regions hold no stamp and take over the nearest one", len(empty), len(regions))
+            psfs[empty], slopes[empty], centers[empty], used[empty] = psfs[near], slopes[near], centers[near], used[near]
+        if (used < nterm).any():
+            logger.info("from_stamps: %d of %d regions have too few stamps for degree %d", (used < nterm).sum(), len(regions), degree)
+        return cls(regions=regions.assign(n_stamps=count), psfs=psfs, slopes=slopes if nterm else None,
+                   centers=centers if nterm else None, **kwargs)
+
     @classmethod
     def from_footprints(
         cls,
@@ -339,7 +458,10 @@ class PSFRegionMap:
         psfs_file = str(Path(geojson_path).with_suffix(".fits"))
         if os.path.exists(psfs_file):
             # __post_init__ narrows this to float32; see the note there
-            psfs = fits.getdata(psfs_file)
+            with fits.open(psfs_file) as f:
+                psfs = np.array(f[0].data)
+                if "SLOPES" in f:
+                    kwargs |= {"slopes": np.array(f["SLOPES"].data), "centers": np.array(f["CENTERS"].data)}
             n_keys = int(regions_gdf["psf_key"].max()) + 1
             if psfs.ndim != 3 or len(psfs) != n_keys:
                 raise ValueError(
@@ -643,7 +765,99 @@ class PSFRegionMap:
         coordinate is ``None`` or NaN, or the lookup fails, a warning is
         logged and the stamp at index 0 is returned. Requires ``psfs``.
         """
-        return self.psfs[self.stamp_index(ra, dec)]
+        key = self.stamp_index(ra, dec)
+        if self.slopes is None or ra is None or dec is None or not np.isfinite(ra + dec):
+            return self.psfs[key]
+        t = _terms(np.array([ra]), np.array([dec]), self.centers[key], self.slopes.shape[1])[0]
+        return self.psfs[key] + np.tensordot(t.astype(np.float32), self.slopes[key], 1)
+
+    def keys_at(self, ra: np.ndarray, dec: np.ndarray) -> np.ndarray:
+        """``psf_key`` for many positions at once; outside the map, the nearest region."""
+        pts = shapely.points(np.asarray(ra, dtype=float), np.asarray(dec, dtype=float))
+        i, g = self.tree.query(pts, predicate="intersects")
+        out = np.full(len(pts), -1)
+        out[i[::-1]] = g[::-1]
+        miss = out < 0
+        if miss.any():
+            out[miss] = self.tree.nearest(pts[miss])
+        return np.asarray(self._keys)[out].astype(int)
+
+    def draw(self, ra: np.ndarray, dec: np.ndarray, dx: np.ndarray | float = 0.0, dy: np.ndarray | float = 0.0,
+             pscale: float | None = None, rotation: float = 0.0, size: int | None = None) -> np.ndarray:
+        """PSF stamps at many positions, moved by a part of a pixel.
+
+        Parameters
+        ----------
+        ra, dec
+            Positions in degrees.
+        dx, dy
+            Shift of each PSF along x and y in pixels of the output, between -1 and 1.
+        pscale
+            Pixel scale of the output in arcsec; default that of the map. The PSF is
+            sampled there: the pixel that is already in the stamps stays in, and a larger
+            output pixel is not integrated over.
+        rotation
+            Angle in degrees by which the PSF is turned counterclockwise (from +x to +y).
+        size
+            Width of the output in pixels, odd; default that of the stamps.
+
+        Returns
+        -------
+        ``(n, size, size)`` float32. Cubic splines; zero outside the stamps.
+        """
+        from scipy.ndimage import map_coordinates, spline_filter1d
+
+        ra, dec = np.atleast_1d(np.asarray(ra, dtype=float)), np.atleast_1d(np.asarray(dec, dtype=float))
+        dx, dy = np.broadcast_to(np.asarray(dx, dtype=float), ra.shape), np.broadcast_to(np.asarray(dy, dtype=float), ra.shape)
+        if (np.abs(dx) > 1).any() or (np.abs(dy) > 1).any():
+            raise ValueError("draw: dx and dy are parts of a pixel; move the stamp by whole pixels yourself")
+        ny, nx = self.psfs.shape[1:]
+        n = int(size or nx)
+        if ny != nx or nx % 2 == 0 or n % 2 == 0:
+            raise ValueError(f"draw: needs square stamps of odd width, got {ny} x {nx} and size {n}")
+        zoom = (pscale or self.pscale) / self.pscale
+        plain = zoom == 1.0 and rotation == 0.0
+        out = np.zeros((len(ra), n, n), dtype=np.float32)
+        half = n // 2
+        if not plain:
+            c, s = np.cos(np.radians(rotation)), np.sin(np.radians(rotation))
+            gy, gx = np.mgrid[-half:half + 1, -half:half + 1].astype(float)
+        pad = max(half - nx // 2, 0) + 3
+        keys = self.keys_at(ra, dec)
+        order = np.argsort(keys, kind="stable")
+        for i in np.split(order, np.flatnonzero(np.diff(keys[order])) + 1):
+            k = keys[i[0]]
+            cube = self.psfs[k][None] if self.slopes is None else np.concatenate([self.psfs[k][None], self.slopes[k]])
+            coef = np.pad(cube, ((0, 0), (pad, pad), (pad, pad)))
+            for axis in (1, 2):
+                coef = spline_filter1d(coef, order=3, axis=axis, mode="mirror", output=np.float32)
+            mid = pad + nx // 2
+            for j in np.array_split(i, max(1, len(i) // 512)):
+                t = np.ones((len(j), 1)) if self.slopes is None else np.column_stack(
+                    [np.ones(len(j)), _terms(ra[j], dec[j], self.centers[k], self.slopes.shape[1])])
+                if plain:  # two passes of four numbers each
+                    cut = coef[:, mid - half - 2:mid + half + 3, mid - half - 2:mid + half + 3]
+                    m = np.tensordot(t.astype(np.float32), cut, 1)
+                    m = _spline_shift(m, dy[j], 1)
+                    out[j] = _spline_shift(m, dx[j], 2)
+                else:
+                    m = np.tensordot(t.astype(np.float32), coef, 1)
+                    for a, b in enumerate(j):
+                        u, v = (gx - dx[b]) * zoom, (gy - dy[b]) * zoom
+                        out[b] = zoom ** 2 * map_coordinates(m[a], [mid - s * u + c * v, mid + c * u + s * v], order=3, prefilter=False, mode="constant")
+        return out
+
+    def sectioned(self, regions) -> "PSFRegionMap":
+        """The map with one constant stamp for each of ``regions``: the PSF at its representative point.
+
+        Kernels and :meth:`convolve_image` work region by region. This cuts a smooth map
+        into regions that are small enough for them.
+        """
+        if not isinstance(regions, gpd.GeoDataFrame):
+            regions = gpd.GeoDataFrame(geometry=list(regions), crs="EPSG:4326")
+        regions = regions.reset_index(drop=True).assign(psf_key=np.arange(len(regions)))
+        points = [g.representative_point() for g in regions.geometry]
+        return PSFRegionMap(regions=regions, psfs=np.array([self.get_psf(p.x, p.y) for p in points]), pscale=self.pscale, name=self.name)
 
     def stamp_index(self, ra: float | None, dec: float | None) -> int:
         """Index in ``psfs`` of the stamp :meth:`get_psf` returns at (ra, dec)."""
@@ -662,6 +876,8 @@ class PSFRegionMap:
         """Validate and return the dense integer key sequence of ``psfs``."""
         if self.psfs is None:
             raise ValueError(f"PSFRegionMap {self.name!r} has no psfs")
+        if self.slopes is not None:
+            logger.warning("%r changes inside its regions; kernels are made for the center of each. Cut it with sectioned() first.", self.name)
         cube = np.asarray(self.psfs)
         if cube.ndim != 3:
             raise ValueError(
@@ -1300,8 +1516,8 @@ class PSFRegionMap:
 
         The regions table is written with all its columns (including
         provenance), using any ``geopandas`` driver. :meth:`from_geojson`
-        reverses both files, but only ``regions``, ``psfs`` and ``pscale``
-        round-trip; tolerances and ``footprints`` are not stored, and
+        reverses both files, but only ``regions``, ``psfs``, ``slopes``, ``centers`` and
+        ``pscale`` round-trip; tolerances and ``footprints`` are not stored, and
         tuple-valued columns such as ``frame_list`` come back as their
         string repr.
         """
@@ -1329,6 +1545,9 @@ class PSFRegionMap:
         # provenance columns of the regions beside the stamps of an older map.
         if self.psfs is not None:
             fits.writeto(str(sidecar), self.psfs, overwrite=True)
+            if self.slopes is not None:
+                for name, data in (("SLOPES", self.slopes), ("CENTERS", self.centers)):
+                    fits.append(str(sidecar), data, fits.Header({"EXTNAME": name}))
         regions.to_file(filename, driver=driver)
 
 
