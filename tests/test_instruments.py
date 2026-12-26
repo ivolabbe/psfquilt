@@ -83,12 +83,14 @@ def test_several_detectors_must_be_named():
             PSFFactory().build(telescope=telescope, instrument=instrument, filter=filt)
 
 
-def test_roman_grid_is_the_stpsf_image_turned_by_180_degrees():
+@pytest.mark.parametrize("version, step", [("2.2.0", -1), ("2.3.1", 1)])
+def test_roman_grid_is_turned_only_for_stpsf_before_2_3_1(monkeypatch, version, step):
     wfi = _stpsf("WFI")
+    monkeypatch.setattr(stpsf, "__version__", version)
     wfi.filter, wfi.detector = "F158", "WFI01"
     wfi.options["parity"] = "odd"
     plain = wfi.psf_grid(num_psfs=1, oversample=2, fov_pixels=11, all_detectors=False, verbose=False)
     grid = PSFFactory(oversample=2, fov_arcsec=11 * wfi.pixelscale).build(
         telescope="ROMAN", instrument="WFI", filter="F158", detector="WFI01", date=61337.0)
-    np.testing.assert_allclose(grid.data, plain.data[:, ::-1, ::-1], rtol=1e-6)
+    np.testing.assert_allclose(grid.data, plain.data[:, ::step, ::step], rtol=1e-6)
     assert grid.meta["MJD-AVG"] == 61337.0

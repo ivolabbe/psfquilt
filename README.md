@@ -13,12 +13,12 @@ PSF grids can be made for every imager that stpsf models:
 | JWST | NIRCam, MIRI, NIRISS, NIRSpec, FGS | NIRCam and MIRI only |
 | Roman | WFI, 18 detectors, F062 to F213, grisms and prism | orientation (F158, 69 stars); 9% too narrow, see below |
 
-- Roman: stpsf has no charge diffusion for WFI, so its PSF is 9% narrower than
+- Roman: stpsf before 2.3.1 has no charge diffusion in its WFI grids, so the PSF is 9% narrower than
   stars in F158 (an extra Gaussian of 35 mas sigma makes up for it). The PSF
   measured in flight (CRDS, `epsf`) fits stars better; `write_stdpsf` writes such
   an array as a grid.
 - Grism and prism: the grid is the image of a point source without dispersion.
-- Not covered: the Roman coronagraph, IFUs, and HST, which stpsf does not model.
+- Not covered: IFUs, the Roman coronagraph (dropped by stpsf 2.3), and HST, which stpsf does not model.
 - The encircled-energy reference is for NIRCam and MIRI.
 
 | Module | Holds |

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import stpsf
 from astropy.time import Time
+from packaging.version import Version
 from photutils.psf import GriddedPSFModel
 
 from .jwst_psf import DEFAULT_FOV_PIXELS
@@ -61,10 +62,11 @@ class RomanBackend:
         """Build one grid; the arguments of :func:`psfquilt.jwst_psf.build_jwst_psf`.
 
         stpsf has one wavefront model for Roman, so ``date`` only labels the grid. The
-        image of stpsf is turned by 180 degrees: only then does it fit stars in the
-        science frame of L2 images (F158, 7 detectors, stpsf 2.1.0: the misfit is 5 to
-        11 times larger as delivered). stpsf does not contain the charge diffusion of the
-        detectors: its PSF is 9% narrower than stars in F158.
+        image of stpsf before 2.3.1 is turned by 180 degrees: only then does it fit stars
+        in the science frame of L2 images (F158, 69 stars, stpsf 2.1.0: the misfit as
+        delivered is 5 times larger). stpsf 2.3.1 corrected the order of inversion and
+        rotation of the wavefront. Before 2.3.1 the grids also lack the charge diffusion of
+        the detectors: the PSF is 9% narrower than stars in F158.
         """
         if instrument.upper() != "WFI":
             raise ValueError(f"Unsupported Roman instrument: {instrument!r}; known: ['WFI']")
@@ -77,7 +79,8 @@ class RomanBackend:
         fov = {"fov_arcsec": fov_arcsec} if fov_arcsec is not None else {"fov_pixels": DEFAULT_FOV_PIXELS}
         grid = wfi.psf_grid(num_psfs=num_psfs, oversample=oversample, all_detectors=False,
                             use_detsampled_psf=use_detsampled_psf, verbose=verbose, **fov)
-        grid.data[:] = grid.data[:, ::-1, ::-1].copy()
+        if Version(stpsf.__version__) < Version("2.3.1"):
+            grid.data[:] = grid.data[:, ::-1, ::-1].copy()
         if date is not None:
             when = date if isinstance(date, Time) else Time(date, format="mjd") if isinstance(date, (int, float)) else Time(date)
             grid.meta["DATE-OBS"], grid.meta["MJD-AVG"] = when.isot, float(when.mjd)
