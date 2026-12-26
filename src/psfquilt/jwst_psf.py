@@ -1,11 +1,11 @@
-"""JWST PSF backend for :mod:`mophongo.psf_factory`.
+"""JWST PSF backend for :mod:`psfquilt.psf_factory`.
 
 Thin, readable wrappers around ``stpsf``:
 
 * :func:`build_jwst_psf` -- build one PSF / PSF grid for an explicit
   instrument / detector / filter / date.
 * :data:`jwst_backend` -- :class:`JWSTBackend` instance plugged into the
-  telescope-agnostic :class:`mophongo.psf_factory.PSFFactory`.
+  telescope-agnostic :class:`psfquilt.psf_factory.PSFFactory`.
 
 Plus two PSF-shaping helpers retained from the original implementation:
 
@@ -140,7 +140,7 @@ def build_jwst_psf(
     fov_arcsec
         Field of view of each PSF in arcsec. ``None`` (default) builds the
         grid :data:`DEFAULT_FOV_PIXELS` native pixels wide, the size
-        :class:`~mophongo.psf_factory.PSFFactory` builds when no field of
+        :class:`~psfquilt.psf_factory.PSFFactory` builds when no field of
         view is set.
     use_detsampled_psf
         If True, return detector-sampled PSFs (``oversample`` is then the

@@ -1252,7 +1252,7 @@ class PSF:
 
         The optimizer evaluates ``SplitCosineBellWindow(alpha, beta)`` values
         satisfying ``alpha + beta <= 1``.  Each kernel is generated with the
-        same :func:`mophongo.utils.matching_kernel` routine used elsewhere in
+        same :func:`psfquilt.utils.matching_kernel` routine used elsewhere in
         the pipeline, then scored using squared encircled-energy mismatch,
         squared log radial-profile mismatch in the core, and a configurable
         kernel stability penalty.  The default stability term is signed-flux
@@ -1285,7 +1285,7 @@ class PSF:
             Relative weights for high-frequency kernel power and excess
             positive/negative L1 flux cancellation.
         recenter : bool, optional
-            Passed to :func:`mophongo.utils.matching_kernel`.  Defaults to
+            Passed to :func:`psfquilt.utils.matching_kernel`.  Defaults to
             ``False`` so already-centered PSFs are not shifted during scoring.
 
         Returns
@@ -1416,7 +1416,7 @@ class PSF:
         ``reg`` for ``method="tikhonov" | "wiener" | "forward"``.
         ``reg_grid`` defaults to ``np.logspace(-6, -1, 21)``.  A non-unity
         ``pixel_ratio`` brings the pair onto a common grid before scanning,
-        exactly as :func:`mophongo.utils.matching_kernel` would.
+        exactly as :func:`psfquilt.utils.matching_kernel` would.
 
         If ``diagnostic_path`` is provided, the standard PSF matching
         diagnostic is written. Passing a directory writes
@@ -1451,7 +1451,7 @@ class PSF:
             Relative weights for high-frequency kernel power and excess
             positive/negative L1 flux cancellation.
         recenter : bool, optional
-            Passed to :func:`mophongo.utils.matching_kernel`; ``False`` keeps
+            Passed to :func:`psfquilt.utils.matching_kernel`; ``False`` keeps
             already-centered PSFs fixed during scoring.
         wavelet, levels, threshold_factor, noise_sigma, forward_wavelet_wiener : optional
             Options for ``method="forward"`` (ForWaRD Fourier+wavelet
@@ -2582,7 +2582,7 @@ class DrizzlePSF:
             suffix.
         auto_reconstruct
             If True (default) and the CSV is missing, regenerate it via
-            :func:`mophongo.utils.reconstruct_wcs` (fetches public
+            :func:`regionmap.reconstruct_wcs` (fetches public
             MAST cal-file header ranges).
         """
         if csv_file is None:
@@ -2594,7 +2594,7 @@ class DrizzlePSF:
             )
         if not os.path.exists(csv_file):
             if auto_reconstruct:
-                from .utils import reconstruct_wcs
+                from regionmap import reconstruct_wcs
 
                 reconstruct_wcs(drz_file, out_csv=csv_file)
             else:

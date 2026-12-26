@@ -8,7 +8,7 @@ warnings.filterwarnings(
     "ignore",
     message="Geometry is in a geographic CRS.*distance",
     category=UserWarning,
-    module=r"mophongo\.psf_map"
+    module=r"psfquilt\.psf_map"
 )
 
 from dataclasses import dataclass, field
@@ -876,7 +876,7 @@ class PSFRegionMap:
         """Build per-region kernels matching this PSF map to ``target``.
 
         The source and target stamps are converted to unit-sum PSF shapes,
-        passed to Mophongo's existing :func:`mophongo.utils.matching_kernel`,
+        passed to :func:`psfquilt.utils.matching_kernel`,
         and the resulting kernels are normalized to unit DC.  The latter is
         required because regularization attenuates the zero-frequency term;
         without it, convolving a science image would change its flux scale.
@@ -895,7 +895,7 @@ class PSFRegionMap:
                 sampled on this source map's pixel grid; target maps must
                 carry the same ``pscale``.
             method: Matching-kernel method understood by
-                :func:`mophongo.utils.matching_kernel`.
+                :func:`psfquilt.utils.matching_kernel`.
             reg: Required, strictly positive dimensionless regularization.
                 ``1e-3`` is a useful conservative starting point for
                 sharpening; it is not a claim that the requested target

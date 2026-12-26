@@ -21,7 +21,7 @@ in the stamp. The shape of the stamps is not touched.
 The reference is ``data/ee_reference.ecsv``, written by :func:`build_reference`
 from the two CRDS files named in its header, where their origin is recorded::
 
-    python -m mophongo.ee_anchor jwst_miri_apcorr_0014.fits jwst_nircam_apcorr_0005.fits
+    python -m psfquilt.ee_anchor jwst_miri_apcorr_0014.fits jwst_nircam_apcorr_0005.fits
 """
 
 from __future__ import annotations
@@ -91,7 +91,7 @@ class EEAnchor:
 @cache
 def load_reference() -> Table:
     """The encircled-energy reference: instrument, band, radius (arcsec), ee."""
-    with resources.as_file(resources.files("mophongo") / "data" / REFERENCE) as path:
+    with resources.as_file(resources.files("psfquilt") / "data" / REFERENCE) as path:
         return Table.read(path, format="ascii.ecsv")
 
 

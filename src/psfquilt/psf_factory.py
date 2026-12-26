@@ -6,7 +6,7 @@ directory, ...) and dispatches the actual PSF construction to a per-telescope
 backend selected from :data:`BACKENDS`.
 
 Adding a new telescope (HST, Roman, ...) only requires writing a new backend
-module exposing the same small interface as :class:`mophongo.jwst_psf.JWSTBackend`
+module exposing the same small interface as :class:`psfquilt.jwst_psf.JWSTBackend`
 and registering it here -- no changes to existing JWST code.
 
 Backend protocol
@@ -23,7 +23,7 @@ Each backend object exposes:
 
 Example
 -------
->>> from mophongo.psf_factory import PSFFactory
+>>> from psfquilt.psf_factory import PSFFactory
 >>> fac = PSFFactory(outdir="data/PSF", fov_arcsec=8.0)
 >>> fac.from_csv("data/uds-f444w_wcs.csv", num_psfs=9, save=True)
 >>> # explicit single PSF
@@ -235,7 +235,7 @@ class PSFFactory:
         Pixel-space oversampling factor. Default 4.
     fov_arcsec
         Field of view per PSF in arcsec. ``None`` (default) builds at
-        :data:`mophongo.jwst_psf.DEFAULT_FOV_PIXELS` (101) native pixels:
+        :data:`psfquilt.jwst_psf.DEFAULT_FOV_PIXELS` (101) native pixels:
         6.35 arcsec on the NIRCam long-wavelength detectors, 11.2 for MIRI.
     use_detsampled_psf
         Write detector-sampled rather than oversampled PSFs. Default False.
