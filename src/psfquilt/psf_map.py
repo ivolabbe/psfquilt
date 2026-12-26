@@ -106,7 +106,8 @@ class PSFRegionMap:
     def _parse_detector_from_key(key: str) -> str:
         """
         Parse detector name from a FITS filename or key.
-        Supports NIRCam (_nrcalong_rate.fits), MIRI (_mirimage_rate.fits), and JWST convention.
+        Supports NIRCam (_nrcalong_rate.fits), MIRI (_mirimage_rate.fits), the JWST
+        convention and Roman WFI (_wfi01_f158_cal.asdf).
         """
         key = key.lower()
         match = re.search(r'_nrc([ab]\w+)_rate\.fits', key)
@@ -118,7 +119,8 @@ class PSFRegionMap:
         match = re.search(r'_([a-z0-9]+)_rate\.fits', key)
         if match:
             return match.group(1).upper()
-        return 'UNKNOWN'
+        match = re.search(r'_(wfi\d\d)_', key)
+        return match.group(1).upper() if match else 'UNKNOWN'
 
     # ───────────── private derived constants ──────────────
     def __post_init__(self) -> None:

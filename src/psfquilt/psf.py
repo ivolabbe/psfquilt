@@ -2497,8 +2497,9 @@ class DrizzlePSF:
 
         Steps:
 
-        1. **Detector substitution.** ``NRC..`` in *pattern* is replaced with
-           the actual NIRCam SCA decoded from *flt_file* (e.g. ``NRCA5``).
+        1. **Detector substitution.** ``NRC..``, ``NRS.``, ``FGS.`` or ``WFI..`` in
+           *pattern* is replaced with the detector that took the exposure,
+           decoded from *flt_file* (e.g. ``NRCA5``, ``WFI07``).
         2. **Regex match** against ``self.epsf_obj.epsf`` keys. *pattern*
            is treated as a regex (anchored), so wildcards like
            ``MJD.....`` or no MJD token at all both work.
@@ -2516,18 +2517,17 @@ class DrizzlePSF:
             triggers a ``KeyError`` from ``get_at_position`` with a clear
             message.
         """
-        # 1. Detector substitution. Regex-search the filename for a
-        # NIRCam SCA token so long grizli rate-file names (e.g.
-        # ``jw01234_03101_..._nrcalong_..._cal.fits``) decode correctly.
-        if "NRC.." in pattern:
-            m = re.search(r"nrc(?:a[1-5]|b[1-5]|along|blong)",
-                          Path(flt_file).stem, flags=re.IGNORECASE)
-            if m is None:
-                raise ValueError(
-                    f"Cannot decode NIRCam detector from {flt_file!r}"
-                )
-            det = m.group(0).upper().replace("ALONG", "A5").replace("BLONG", "B5")
-            pattern = pattern.replace("NRC..", det)
+        from .jwst_psf import fov_agnostic_pattern, jwst_backend
+        from .roman_psf import roman_backend
+
+        # 1. Detector substitution: without it every exposure of an instrument with
+        # several detectors would get the grid of the first one.
+        for token, backend in (("NRC..", jwst_backend), ("NRS.", jwst_backend), ("FGS.", jwst_backend), ("WFI..", roman_backend)):
+            if token in pattern:
+                det = backend.decode_filename(Path(flt_file).stem)[1]
+                if not det.startswith(token.rstrip(".")):
+                    raise ValueError(f"{flt_file!r} is an exposure of {det}, the pattern asks for {token}")
+                pattern = pattern.replace(token, det)
 
         # 2. Regex-match against loaded keys
         if pattern in self.epsf_obj.epsf:
@@ -2538,8 +2538,6 @@ class DrizzlePSF:
         # it read those files. Without this the load succeeds and the lookup
         # then fails on every position, which is a KeyError listing hundreds of
         # keys that plainly do match.
-        from .jwst_psf import fov_agnostic_pattern
-
         try:
             rx = re.compile(f"^{fov_agnostic_pattern(pattern)}$")
         except re.error:

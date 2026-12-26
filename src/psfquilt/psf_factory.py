@@ -5,15 +5,15 @@ The factory holds reusable configuration (grid size, oversampling, output
 directory, ...) and dispatches the actual PSF construction to a per-telescope
 backend selected from :data:`BACKENDS`.
 
-Adding a new telescope (HST, Roman, ...) only requires writing a new backend
-module exposing the same small interface as :class:`psfquilt.jwst_psf.JWSTBackend`
-and registering it here -- no changes to existing JWST code.
+The backends cover what stpsf models: JWST (NIRCam, MIRI, NIRISS, NIRSpec, FGS) and
+Roman WFI. Another telescope (HST) needs a new module with the small interface of
+:class:`psfquilt.jwst_psf.JWSTBackend`, registered here.
 
 Backend protocol
 ----------------
 Each backend object exposes:
 
-* ``name``                 -- short telescope name (``"JWST"``, ``"HST"``, ...)
+* ``name``                 -- short telescope name (``"JWST"``, ``"ROMAN"``)
 * ``detect(filename)``     -- bool: is this filename from this telescope?
 * ``decode_filename(name)``-- ``(instrument, detector)`` from a rate-file name
 * ``filter_from_path(p)``  -- ``"F444W"`` etc. from a path
@@ -42,7 +42,8 @@ from typing import Any, Iterable, Protocol, Sequence
 import numpy as np
 from astropy.time import Time
 
-from .jwst_psf import default_fov_arcsec, jwst_backend, write_stdpsf
+from .jwst_psf import _stpsf_instrument, default_fov_arcsec, jwst_backend, write_stdpsf
+from .roman_psf import roman_backend
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +63,7 @@ class PSFBackend(Protocol):
     def build(self, **kwargs: Any): ...
 
 
-BACKENDS: dict[str, PSFBackend] = {jwst_backend.name: jwst_backend}
-# Future: BACKENDS["HST"] = hst_backend; BACKENDS["ROMAN"] = roman_backend
+BACKENDS: dict[str, PSFBackend] = {b.name: b for b in (jwst_backend, roman_backend)}
 
 
 def _detect_telescope(filename: str) -> str:
@@ -197,11 +197,9 @@ def prewarm_opds(instrument: str, mjds: Sequence[float]) -> None:
     to write the same cache files. Doing it here makes the parallel phase
     purely local CPU. Failures are not fatal: the worker will fetch it itself.
     """
-    import stpsf
-
     for mjd in dict.fromkeys(float(m) for m in mjds):
         try:
-            inst = getattr(stpsf, instrument.title().replace("Nircam", "NIRCam"))()
+            inst = _stpsf_instrument(instrument)
             inst.load_wss_opd_by_date(Time(mjd, format="mjd"), choice="closest")
         except Exception as exc:  # noqa: BLE001 - a warm cache is best effort
             logger.debug("OPD prewarm for MJD %.1f failed (%s)", mjd, exc)
@@ -510,8 +508,8 @@ class PSFFactory:
                 raise ValueError("PSFFactory.from_csv: save=True with workers > 1 needs outdir")
             workers = min(workers, len(jobs))
             logger.info("building %d grid(s) on %d worker(s)", len(jobs), workers)
-            # serially, so the pool does not race on the same OPD download
-            prewarm_opds(instrument, [mjd for _, mjd, _ in jobs])
+            if telescope == "JWST":  # serially, so the pool does not race on the same OPD download
+                prewarm_opds(instrument, [mjd for _, mjd, _ in jobs])
             payload = [
                 {"telescope": telescope, "outpath": str(path),
                  "overwrite": self.overwrite,
