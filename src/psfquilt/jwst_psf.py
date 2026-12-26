@@ -55,9 +55,13 @@ _DETECTOR_PATTERNS: list[tuple[str, str, object]] = [
     (r"nrca[1-4]", "NIRCAM", lambda m: m.group(0).upper()),
     (r"nrcb[1-4]", "NIRCAM", lambda m: m.group(0).upper()),
     (r"nrs[12]", "NIRSPEC", lambda m: m.group(0).upper()),
-    (r"nis\b", "NIRISS", "NIS"),
+    (r"(?<![a-z])nis(?![a-z])", "NIRISS", "NIS"),
     (r"mirimage", "MIRI", "MIRI"),
+    (r"guider[12]", "FGS", lambda m: "FGS" + m.group(0)[-1]),
 ]
+
+# instrument -> class of stpsf
+_STPSF_CLASS = {"NIRCAM": "NIRCam", "MIRI": "MIRI", "NIRISS": "NIRISS", "NIRSPEC": "NIRSpec", "FGS": "FGS"}
 
 _FILTER_TOKEN = re.compile(r"[-_](f\d{3,4}[a-z]\d?)(?:[-_]|$)", re.IGNORECASE)
 
@@ -88,16 +92,10 @@ def _filter_from_path(path: str | os.PathLike) -> str:
 
 
 def _stpsf_instrument(instrument: str):
-    inst = instrument.upper()
-    if inst == "NIRCAM":
-        return stpsf.NIRCam()
-    if inst == "MIRI":
-        return stpsf.MIRI()
-    if inst == "NIRISS":
-        return stpsf.NIRISS()
-    if inst == "NIRSPEC":
-        return stpsf.NIRSpec()
-    raise ValueError(f"Unsupported JWST instrument: {instrument!r}")
+    try:
+        return getattr(stpsf, _STPSF_CLASS[instrument.upper()])()
+    except KeyError:
+        raise ValueError(f"Unsupported JWST instrument: {instrument!r}; known: {list(_STPSF_CLASS)}") from None
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -122,12 +120,12 @@ def build_jwst_psf(
     Parameters
     ----------
     instrument
-        ``'NIRCAM'``, ``'MIRI'``, ``'NIRISS'``, or ``'NIRSPEC'``.
+        ``'NIRCAM'``, ``'MIRI'``, ``'NIRISS'``, ``'NIRSPEC'`` or ``'FGS'``.
     filter
         Filter name e.g. ``'F444W'``.
     detector
-        NIRCam SCA name (e.g. ``'NRCA5'``). Required for NIRCam; ignored
-        for single-detector instruments.
+        ``'NRCA5'``, ``'NRS2'``, ``'FGS1'``. Required for the instruments with more than
+        one detector (NIRCam, NIRSpec, FGS); ignored for MIRI and NIRISS.
     date
         MJD (float), ISO date string, or :class:`astropy.time.Time`. When
         given, the wavefront OPD nearest in time is loaded.
@@ -154,9 +152,9 @@ def build_jwst_psf(
     """
     inst = _stpsf_instrument(instrument)
     inst.filter = filter
-    if instrument.upper() == "NIRCAM":
+    if instrument.upper() in ("NIRCAM", "NIRSPEC", "FGS"):
         if not detector:
-            raise ValueError("NIRCam requires an explicit detector (e.g. 'NRCA5')")
+            raise ValueError(f"{instrument} has several detectors: name one of {list(inst.detector_list)}")
         inst.detector = detector
     inst.options["parity"] = parity
 
@@ -417,7 +415,7 @@ DEFAULT_FOV_PIXELS = 101
 #: reference data installed). Only a fallback: the live instrument model is
 #: asked first, so these cannot drift into the filenames unnoticed.
 _FALLBACK_PIXELSCALE = {"NIRCAM_LW": 0.06290713, "NIRCAM_SW": 0.03122585,
-                        "MIRI": 0.110917025}
+                        "MIRI": 0.110917025, "NIRISS": 0.06556994, "NIRSPEC": 0.10432787, "FGS": 0.069161195, "WFI": 0.10785774}
 
 
 @lru_cache(maxsize=None)
@@ -427,25 +425,26 @@ def default_fov_arcsec(detector_or_instrument: str) -> float | None:
     :data:`DEFAULT_FOV_PIXELS` native pixels wide, so the answer is per
     detector rather than per instrument: the NIRCam long-wave SCAs are 63
     mas/pixel and the short-wave ones 31, MIRI 111. Returns ``None`` for a
-    name that names neither.
+    name that is no detector or instrument of JWST or Roman WFI.
     """
     key = str(detector_or_instrument or "").upper()
-    if key.startswith("NRC") or key == "NIRCAM":
+    if key.startswith("WFI"):
         try:
-            inst = stpsf.NIRCam()
-            if key.startswith("NRC"):
-                inst.detector = key
-            scale = float(inst.pixelscale)
+            return DEFAULT_FOV_PIXELS * float(stpsf.WFI().pixelscale)
         except Exception:  # noqa: BLE001 - no stpsf reference data
-            long_wave = key.endswith("5") or key.endswith("LONG")
-            scale = _FALLBACK_PIXELSCALE["NIRCAM_LW" if long_wave else "NIRCAM_SW"]
-    elif key.startswith("MIRI"):
-        try:
-            scale = float(stpsf.MIRI().pixelscale)
-        except Exception:  # noqa: BLE001 - no stpsf reference data
-            scale = _FALLBACK_PIXELSCALE["MIRI"]
-    else:
+            return DEFAULT_FOV_PIXELS * _FALLBACK_PIXELSCALE["WFI"]
+    instrument = next((i for tag, i in (("NRC", "NIRCAM"), ("NRS", "NIRSPEC"), ("NIS", "NIRISS")) if key.startswith(tag)),
+                      next((i for i in _STPSF_CLASS if key.startswith(i)), None))
+    if instrument is None:
         return None
+    try:
+        inst = _stpsf_instrument(instrument)
+        if instrument == "NIRCAM" and key != "NIRCAM":
+            inst.detector = key
+        scale = float(inst.pixelscale)
+    except Exception:  # noqa: BLE001 - no stpsf reference data
+        long_wave = key.endswith("5") or key.endswith("LONG")
+        scale = _FALLBACK_PIXELSCALE[("NIRCAM_LW" if long_wave else "NIRCAM_SW") if instrument == "NIRCAM" else instrument]
     return DEFAULT_FOV_PIXELS * scale
 
 
